@@ -173,7 +173,10 @@ label.f{display:grid;gap:4px;font-weight:600;font-size:14px}
 const SUPABASE_URL='https://czysqcjasoekhukkogwt.supabase.co';
 const SUPABASE_KEY='sb_publishable_GGXVCHhIfy1aNnivyCiboQ_9mYjmP83'; // chave pública: pode ficar no código
 const HOTMART_URL=''; // link da página de vendas no Hotmart (deixe vazio para esconder o botão "Comprar")
-const sb=window.supabase?window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY,{auth:{flowType:'pkce',detectSessionInUrl:true,persistSession:true}}):null;
+/* erro devolvido pelo link do e-mail (ex.: link expirado), lido antes que a biblioteca limpe o endereço */
+const authErr=(()=>{const q=new URLSearchParams(location.search),h=new URLSearchParams(location.hash.slice(1));return q.get('error_description')||h.get('error_description')||''})();
+/* fluxo "implicit": o link do e-mail funciona em qualquer navegador ou aparelho (o PKCE exige o mesmo navegador que pediu o link) */
+const sb=window.supabase?window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY,{auth:{flowType:'implicit',detectSessionInUrl:true,persistSession:true}}):null;
 
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -457,7 +460,8 @@ else{
   sb.auth.onAuthStateChange((ev,session)=>{
     const uid=session?.user?.id;user=session?.user||null;
     if(!first&&uid===lastUid)return;first=false;lastUid=uid;
-    if(new URLSearchParams(location.search).has('code'))history.replaceState(null,'',location.pathname+location.hash);
+    if(/error|access_token|code=/.test(location.search+location.hash))history.replaceState(null,'',location.pathname);
+    if(ev==='INITIAL_SESSION'&&!user&&authErr)status('Não foi possível entrar pelo link do e-mail: '+authErr.replace(/\+/g,' ')+'. Peça um novo link em "Entrar".');
     setTimeout(sync,0); // fora do callback, como pede o supabase-js
   });
 }
