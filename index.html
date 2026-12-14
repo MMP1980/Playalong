@@ -85,6 +85,17 @@ label.f{display:grid;gap:4px;font-weight:600;font-size:14px}
 .row{display:grid;grid-template-columns:minmax(0,150px) minmax(0,1fr) 44px;gap:8px;align-items:center}
 .row input[type=file]{padding:8px}
 #err{color:var(--red);font-weight:600;min-height:1em;margin:0}
+.acc{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:14px}
+.acc .em{opacity:.92;max-width:26ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.badge{font-size:12px;font-weight:700;border-radius:999px;padding:2px 10px;background:#fff3;color:#fff}
+.card .lk{font-weight:600}
+.gate{padding:28px 22px;display:grid;gap:12px;justify-items:start;max-width:60ch}
+.gate h3{font-size:22px}
+.gate p{margin:0;color:var(--mut)}
+.chk{display:flex;gap:8px;align-items:center;font-weight:600;font-size:15px}
+.chk input{width:22px;min-height:22px;accent-color:var(--teal)}
+#lMsg{margin:0;color:var(--mut)}
+#lErr{color:var(--red);font-weight:600;margin:0;min-height:1em}
 [hidden]{display:none!important}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
@@ -92,7 +103,9 @@ label.f{display:grid;gap:4px;font-weight:600;font-size:14px}
 <body>
 <header><div class="wrap">
   <div><h1>Roda play-along</h1><p>Escolha uma música, diga qual instrumento você toca e estude com o resto do grupo.</p></div>
-  <div class="act"><button id="local" type="button">Abrir arquivos do computador</button><button id="new" type="button" hidden>Publicar música</button></div>
+  <div class="act"><button id="local" type="button">Abrir arquivos do computador</button><button id="new" type="button" hidden>Publicar música</button>
+    <button id="login" type="button" hidden>Entrar</button>
+    <span class="acc" id="acc" hidden><span class="em" id="who"></span><span class="badge" id="plan"></span><button id="logout" type="button">Sair</button></span></div>
 </div></header>
 
 <main><div class="wrap">
@@ -134,17 +147,34 @@ label.f{display:grid;gap:4px;font-weight:600;font-size:14px}
     <label class="f">Andamento (BPM)<input id="fB" type="number" min="30" max="300" inputmode="numeric"></label>
     <label class="f">Tom<input id="fK" placeholder="Ré menor"></label>
   </div>
+  <div class="act"><label class="chk"><input type="checkbox" id="fPub" checked> Publicada (aparece no repertório)</label>
+    <label class="chk"><input type="checkbox" id="fFree"> Gratuita (amostra aberta a quem não comprou)</label></div>
   <div><b>Faixas</b> <span class="note">um arquivo por instrumento, todos exportados do mesmo ponto inicial (MP3, WAV ou WebM; o app converte para WebM antes de enviar)</span></div>
   <div id="rows"></div>
   <div><button type="button" id="addRow">+ Adicionar faixa</button></div>
   <p id="err"></p>
   <div class="act" style="justify-content:flex-end"><button type="button" id="cancel">Cancelar</button><button class="pri" id="send">Publicar</button></div>
 </form></dialog>
+<dialog id="dlgL"><form id="frmL">
+  <h3>Entrar</h3>
+  <p id="lMsg">Use o mesmo e-mail da sua compra no Hotmart. Enviamos um link de acesso por e-mail; não precisa de senha.</p>
+  <label class="f" id="lEmailF">E-mail<input id="lEmail" type="email" autocomplete="email" required></label>
+  <label class="f" id="lCodeF" hidden>Código do e-mail<input id="lCode" inputmode="numeric" autocomplete="one-time-code" maxlength="10"></label>
+  <p id="lErr"></p>
+  <div class="act" style="justify-content:flex-end"><button type="button" id="lCancel">Cancelar</button><button class="pri" id="lSend">Enviar link</button></div>
+</form></dialog>
 <input type="file" id="pick" accept="audio/*,video/webm" multiple hidden>
 <datalist id="instr"></datalist>
 
+<script src="vendor/supabase.js"></script>
 <script>
 {
+/* ---------- configuração ---------- */
+const SUPABASE_URL='https://czysqcjasoekhukkogwt.supabase.co';
+const SUPABASE_KEY='sb_publishable_GGXVCHhIfy1aNnivyCiboQ_9mYjmP83'; // chave pública: pode ficar no código
+const HOTMART_URL=''; // link da página de vendas no Hotmart (deixe vazio para esconder o botão "Comprar")
+const sb=window.supabase?window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY,{auth:{flowType:'pkce',detectSessionInUrl:true,persistSession:true}}):null;
+
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const norm=s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().trim();
@@ -161,8 +191,9 @@ const DEMOS=[D('demo-choro','Choro de exemplo','Choro',80,'Ré menor',['Bateria'
   D('demo-bossa','Bossa de exemplo','Bossa Nova',128,'Dó maior',['Bateria','Piano','Baixo']),
   D('demo-baiao','Baião de exemplo','Baião',100,'Sol mixolídio',['Bateria','Sanfona','Baixo'])];
 
-let pub=[],local=null,genre='Todos',cur=null,ctx=null,master=null,T=[],playing=false,offset=0,startAt=0,srcs=[],dur=0,A=null,B=null,loadTok=0,db=null,assets=null,clicks=[];
+let pub=[],local=null,genre='Todos',cur=null,ctx=null,master=null,T=[],playing=false,offset=0,startAt=0,srcs=[],dur=0,A=null,B=null,loadTok=0,clicks=[],user=null,access=false,admin=false,GDB=[];
 const all=()=>[...pub,...DEMOS,...(local?[local]:[])];
+const locked=s=>!s.demo&&!s.local&&!s.free&&!access;
 const store={get(k){try{return localStorage.getItem(k)}catch(_){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(_){}}};
 let myInst=store.get('roda.inst');
 function audio(){if(!ctx){ctx=new (window.AudioContext||window.webkitAudioContext)();master=ctx.createGain();master.connect(ctx.destination)}return ctx}
@@ -175,7 +206,7 @@ function renderCatalog(){
   $('#genres').innerHTML=['Todos',...gs].map(g=>`<button type="button" data-g="${esc(g)}" aria-pressed="${g===genre}">${g!=='Todos'?`<span class="dot" style="background:${GCOL[g]||'#888'}"></span>`:''}${esc(g)} <small>${g==='Todos'?list.length:counts[g]}</small></button>`).join('');
   const q=norm($('#q').value),items=list.filter(s=>(genre==='Todos'||(s.genre||'Outro')===genre)&&(!q||norm(s.title+' '+s.artist).includes(q)));
   $('#grid').innerHTML=items.length?items.map(s=>`<button type="button" class="card" data-id="${esc(s.id)}"><span class="band" style="background:${GCOL[s.genre]||'#888'}"></span><span class="in">
-    <span class="g">${esc(s.genre||'Outro')}${s.demo?' · exemplo':''}</span><span class="t">${esc(s.title)}</span><span class="by">${esc([s.artist,s.bpm&&s.bpm+' BPM',s.key].filter(Boolean).join(' · '))}</span>
+    <span class="g">${esc(s.genre||'Outro')}${s.demo?' · exemplo':''}${s.free?' · gratuita':''}${s.draft?' · rascunho':''}${locked(s)?' <span class="lk">🔒</span>':''}</span><span class="t">${esc(s.title)}</span><span class="by">${esc([s.artist,s.bpm&&s.bpm+' BPM',s.key].filter(Boolean).join(' · '))}</span>
     <span class="ins">${s.tracks.map((t,i)=>`<span><i class="dot" style="background:${icol(t.name,i)}"></i>${esc(t.name)}</span>`).join('')}</span></span></button>`).join('')
     :'<div class="empty">Nenhuma música encontrada.</div>';
 }
@@ -197,12 +228,21 @@ async function load(song){
   $('#title').textContent=song.title;
   const m=[['Gênero',song.genre],['Autor',song.artist],['Andamento',song.bpm&&song.bpm+' BPM'],['Tom',song.key]].filter(x=>x[1]);
   $('#meta').innerHTML=m.map(([k,v])=>`<span>${k}: <b>${esc(v)}</b></span>`).join('');
-  $('#del').hidden=!(assets&&!song.demo&&!song.local);
-  T=[];$('#tracks').innerHTML='<div class="empty">Carregando faixas…</div>';$('#study').innerHTML='';$('#hint').textContent='';setCtl(false);
+  $('#del').hidden=!(admin&&!song.demo&&!song.local);
+  T=[];$('#tracks').innerHTML='<div class="empty">Carregando faixas…</div>';$('#study').innerHTML='';$('#hint').textContent='';setCtl(false);status('');
+  $('.pick').hidden=locked(song);
+  if(locked(song)){gate();return}
   audio();let done=0;status(`Carregando faixas 0/${song.tracks.length}…`);
   try{
+    let urls={};
+    const paths=song.tracks.filter(t=>t.path).map(t=>t.path);
+    if(paths.length){
+      const {data,error}=await sb.storage.from('faixas').createSignedUrls(paths,4*3600);
+      if(error)throw error;data.forEach(d=>{if(d.signedUrl)urls[d.path]=d.signedUrl});
+      if(paths.some(p=>!urls[p]))throw new Error('sem permissão para ouvir esta música');
+    }
     const bufs=await Promise.all(song.tracks.map(async t=>{
-      const r=t.blob?null:await fetch(t.url||('/_blob/'+t.assetId));if(r&&!r.ok)throw new Error('arquivo indisponível');
+      const r=t.blob?null:await fetch(t.path?urls[t.path]:t.url);if(r&&!r.ok)throw new Error('arquivo indisponível');
       const b=await ctx.decodeAudioData(await (t.blob||r).arrayBuffer());
       if(tok===loadTok)status(`Carregando faixas ${++done}/${song.tracks.length}…`);return b}));
     if(tok!==loadTok)return;
@@ -212,6 +252,14 @@ async function load(song){
   }catch(err){if(tok===loadTok){status('Não foi possível carregar as faixas: '+(err.message||err));$('#tracks').innerHTML='<div class="empty">Faixas indisponíveis.</div>'}}
 }
 function status(t){$('#status').textContent=t}
+function gate(){
+  const buy=HOTMART_URL?`<a href="${esc(HOTMART_URL)}" target="_blank" rel="noopener"><button type="button" class="pri">Comprar acesso</button></a>`:'';
+  $('#tracks').innerHTML=user
+    ?`<div class="gate"><h3>Esta música é para alunos</h3><p>Não encontramos uma compra ativa no Hotmart para <b>${esc(user.email)}</b>. Se você comprou com outro e-mail, saia e entre com ele. A liberação chega alguns instantes depois da aprovação do pagamento.</p><div class="act">${buy}<button type="button" data-a="recheck">Verificar de novo</button><button type="button" data-a="logout">Entrar com outro e-mail</button></div></div>`
+    :`<div class="gate"><h3>Entre para ouvir esta música</h3><p>Use o e-mail da sua compra no Hotmart. As músicas de exemplo e as marcadas como gratuitas ficam abertas a todos.</p><div class="act"><button type="button" class="pri" data-a="login">Entrar</button>${buy}</div></div>`;
+}
+$('#tracks').addEventListener('click',async e=>{const a=e.target.closest('[data-a]')?.dataset.a;if(!a)return;
+  if(a==='login')openLogin();else if(a==='logout'){await sb.auth.signOut();openLogin()}else if(a==='recheck'){await refreshAccess();if(cur)load(cur)}});
 function setCtl(on){['#play','#stop','#setA','#setB'].forEach(s=>$(s).disabled=!on);updLoop()}
 
 /* ---------- faixas ---------- */
@@ -303,31 +351,40 @@ $('#pick').addEventListener('change',e=>{const f=[...e.target.files];if(!f.lengt
   e.target.value='';if(location.hash==='#local'){cur=null;route()}else location.hash='local'});
 
 /* ---------- publicar (dono / editores) ---------- */
-$('#fG').innerHTML=GENRES.map(g=>`<option>${g}</option>`).join('');
+const slug=s=>norm(s).replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'faixa';
+function fillGenres(){$('#fG').innerHTML=(GDB.length?GDB:GENRES.map((nome,i)=>({id:'',nome}))).map(g=>`<option value="${esc(g.id)}">${esc(g.nome)}</option>`).join('')}
+fillGenres();
 $('#instr').innerHTML=INSTR.map(i=>`<option value="${i}">`).join('');
 function addRow(name){const d=document.createElement('div');d.className='row';
   d.innerHTML=`<input list="instr" value="${esc(name||'')}" placeholder="Instrumento" aria-label="Instrumento" required><input type="file" accept="audio/*,video/webm" aria-label="Arquivo de áudio" required><button type="button" aria-label="Remover faixa">✕</button>`;
   d.lastChild.addEventListener('click',()=>d.remove());$('#rows').append(d)}
-$('#new').addEventListener('click',()=>{$('#frm').reset();if(genre!=='Todos'&&GENRES.includes(genre))$('#fG').value=genre;$('#rows').innerHTML='';['Bateria','Piano','Baixo'].forEach(addRow);$('#err').textContent='';$('#dlg').showModal()});
+$('#new').addEventListener('click',()=>{$('#frm').reset();const gg=GDB.find(g=>g.nome===genre);if(gg)$('#fG').value=gg.id;$('#rows').innerHTML='';['Bateria','Piano','Baixo'].forEach(addRow);$('#err').textContent='';$('#dlg').showModal()});
 $('#addRow').addEventListener('click',()=>addRow(''));
 $('#cancel').addEventListener('click',()=>$('#dlg').close());
 $('#frm').addEventListener('submit',async e=>{
   e.preventDefault();const rows=[...$('#rows').children];if(!rows.length){$('#err').textContent='Adicione pelo menos uma faixa.';return}
-  const btn=$('#send');btn.disabled=true;const tracks=[];
+  if(!$('#fG').value){$('#err').textContent='Os gêneros ainda não carregaram; tente de novo.';return}
+  const btn=$('#send');btn.disabled=true;const id=crypto.randomUUID(),sent=[],faixas=[];
   try{
-    for(let i=0;i<rows.length;i++){const [n,f]=rows[i].querySelectorAll('input');
+    for(let i=0;i<rows.length;i++){const [n,f]=rows[i].querySelectorAll('input');const name=n.value.trim()||'Faixa '+(i+1);
       const file=await toWebm(f.files[0],pc=>$('#err').textContent=`Convertendo faixa ${i+1} de ${rows.length}… ${pc}%`);
       $('#err').textContent=`Enviando faixa ${i+1} de ${rows.length}…`;
-      const r=await assets.upload(file);tracks.push({name:n.value.trim()||'Faixa '+(i+1),assetId:r.id})}
-    const id='m'+(crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)).replace(/-/g,'');
-    const doc={title:$('#fT').value.trim(),artist:$('#fA').value.trim(),genre:$('#fG').value,bpm:+$('#fB').value||0,key:$('#fK').value.trim(),tracks,createdAt:Date.now()};
-    await db.doc('songs/'+id).set(doc);pub=[{id,...doc},...pub.filter(s=>s.id!==id)];$('#dlg').close();location.hash=id;
-  }catch(err){$('#err').textContent='Falhou: '+(err&&err.message||err)}
+      const path=`${id}/${i+1}-${slug(name)}.webm`;
+      const {error}=await sb.storage.from('faixas').upload(path,file,{contentType:'audio/webm',upsert:false});if(error)throw error;
+      sent.push(path);faixas.push({musica_id:id,instrumento:name,arquivo:path,ordem:i})}
+    let r=await sb.from('musicas').insert({id,titulo:$('#fT').value.trim(),autor:$('#fA').value.trim()||null,genero_id:+$('#fG').value,
+      bpm:+$('#fB').value||null,tom:$('#fK').value.trim()||null,gratuita:$('#fFree').checked,publicada:$('#fPub').checked});
+    if(r.error)throw r.error;
+    r=await sb.from('faixas').insert(faixas);if(r.error){await sb.from('musicas').delete().eq('id',id);throw r.error}
+    $('#dlg').close();await loadCatalog();location.hash=id;
+  }catch(err){if(sent.length)await sb.storage.from('faixas').remove(sent).catch(()=>{});$('#err').textContent='Falhou: '+(err&&err.message||err)}
   btn.disabled=false;
 });
 $('#del').addEventListener('click',async()=>{
   const b=$('#del');if(b.dataset.sure!=='1'){b.dataset.sure='1';b.textContent='Confirmar exclusão';setTimeout(()=>{b.dataset.sure='';b.textContent='Excluir música'},4000);return}
-  const s=cur;try{await db.doc('songs/'+s.id).delete();for(const t of s.tracks)if(t.assetId)await assets.delete(t.assetId).catch(()=>{});pub=pub.filter(x=>x.id!==s.id);location.hash=''}catch(err){status('Não foi possível excluir: '+(err.message||err))}
+  const s=cur;try{const paths=s.tracks.map(t=>t.path).filter(Boolean);
+    const r=await sb.from('musicas').delete().eq('id',s.id);if(r.error)throw r.error;
+    if(paths.length)await sb.storage.from('faixas').remove(paths);pub=pub.filter(x=>x.id!==s.id);location.hash=''}catch(err){status('Não foi possível excluir: '+(err.message||err))}
 });
 
 /* MP3/WAV -> WebM (Opus) no navegador: o armazenamento guarda áudio como WebM */
@@ -348,24 +405,62 @@ async function toWebm(file,prog){
     enc.encode(new AudioData({format:'f32-planar',sampleRate:SR,numberOfFrames:n,numberOfChannels:ch,timestamp:Math.round(o/SR*1e6),data:d}));
     if(enc.encodeQueueSize>20)await new Promise(r=>setTimeout(r,0));prog(Math.round(o/len*100))}
   await enc.flush();enc.close();if(fail)throw fail;mux.finalize();
-  return new File([target.buffer],file.name.replace(/\.[^.]+$/,'')+'.webm',{type:'video/webm'});
+  return new File([target.buffer],file.name.replace(/\.[^.]+$/,'')+'.webm',{type:'audio/webm'});
+}
+
+/* ---------- conta (login por e-mail) ---------- */
+let lStep=1,lAddr='';
+function openLogin(){lStep=1;$('#frmL').reset();$('#lEmailF').hidden=false;$('#lCodeF').hidden=true;$('#lCode').required=false;$('#lErr').textContent='';
+  $('#lMsg').textContent='Use o mesmo e-mail da sua compra no Hotmart. Enviamos um link de acesso por e-mail; não precisa de senha.';$('#lSend').textContent='Enviar link';$('#dlgL').showModal()}
+$('#login').addEventListener('click',openLogin);
+$('#lCancel').addEventListener('click',()=>$('#dlgL').close());
+$('#logout').addEventListener('click',()=>sb.auth.signOut());
+$('#frmL').addEventListener('submit',async e=>{e.preventDefault();const b=$('#lSend');b.disabled=true;$('#lErr').textContent='';
+  try{
+    if(lStep===1){lAddr=$('#lEmail').value.trim().toLowerCase();
+      const {error}=await sb.auth.signInWithOtp({email:lAddr,options:{emailRedirectTo:location.origin+location.pathname}});if(error)throw error;
+      lStep=2;$('#lEmailF').hidden=true;$('#lCodeF').hidden=false;$('#lCode').required=true;$('#lSend').textContent='Entrar';
+      $('#lMsg').textContent=`Enviamos um e-mail para ${lAddr}. Abra-o neste aparelho e clique no link para entrar. Se o e-mail trouxer um código, você também pode digitá-lo aqui.`;$('#lCode').focus()}
+    else{const {error}=await sb.auth.verifyOtp({email:lAddr,token:$('#lCode').value.replace(/\s/g,''),type:'email'});if(error)throw error;$('#dlgL').close()}
+  }catch(err){const m=String(err&&err.message||err);
+    $('#lErr').textContent=/rate|seconds/i.test(m)?'Muitas tentativas. Espere um pouco e tente de novo.':/expired|invalid/i.test(m)?'Código inválido ou expirado.':'Não foi possível: '+m}
+  b.disabled=false});
+
+async function refreshAccess(){
+  access=false;admin=false;
+  if(user){const [a,b]=await Promise.all([sb.rpc('tem_acesso'),sb.rpc('e_admin')]);access=!!a.data;admin=!!b.data}
+  $('#login').hidden=!!user;$('#acc').hidden=!user;$('#who').textContent=user?user.email:'';
+  $('#plan').textContent=admin?'admin':access?'acesso liberado':'sem compra ativa';
+  $('#new').hidden=!admin;
 }
 
 /* ---------- repertório publicado ---------- */
+async function loadCatalog(){
+  const [g,m]=await Promise.all([
+    sb.from('generos').select('id,nome,cor').order('ordem'),
+    sb.from('musicas').select('id,titulo,autor,bpm,tom,gratuita,publicada,criada_em,generos(nome,cor),faixas(instrumento,arquivo,ordem)').order('criada_em',{ascending:false})]);
+  if(g.error||m.error)throw g.error||m.error;
+  GDB=g.data;GDB.forEach(x=>{GCOL[x.nome]=x.cor;if(!GENRES.includes(x.nome))GENRES.splice(GENRES.length-1,0,x.nome)});fillGenres();
+  pub=m.data.map(r=>({id:r.id,title:r.titulo,artist:r.autor||'',genre:r.generos?.nome||'Outro',bpm:r.bpm||0,key:r.tom||'',free:r.gratuita,draft:!r.publicada,
+    tracks:(r.faixas||[]).sort((a,b)=>a.ordem-b.ordem).map(f=>({name:f.instrumento,path:f.arquivo}))})).filter(s=>s.tracks.length||admin);
+}
+async function sync(){
+  try{await refreshAccess();await loadCatalog()}catch(err){status('Não foi possível ler o repertório: '+(err.message||err))}
+  if(cur&&!cur.demo&&!cur.local){const s=pub.find(x=>x.id===cur.id);if(!s)location.hash='';else if(s!==cur){cur=null;route()}}
+  else if($('#song').hidden)route();
+}
+
 route();
-(async()=>{
-  if(!window.claude)return;
-  try{db=await claude.use('db')}catch(_){}
-  if(!db){$('#libNote').textContent+=' Entre na sua conta para ver o repertório publicado.';return}
-  const to=setTimeout(()=>status('O repertório está demorando para carregar…'),10000);
-  db.collection('songs').onSnapshot(snap=>{clearTimeout(to);
-    pub=snap.docs.map(d=>({id:d.id,...d.data()})).filter(s=>Array.isArray(s.tracks)&&s.tracks.length).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
-    if(cur&&!cur.demo&&!cur.local&&!pub.some(s=>s.id===cur.id))location.hash='';
-    else if($('#song').hidden)route();
-  },()=>{clearTimeout(to);status('Não foi possível ler o repertório.')});
-  try{assets=await claude.use('assets')}catch(_){}
-  if(assets){$('#new').hidden=false;$('#del').hidden=!(cur&&!cur.demo&&!cur.local)}
-})();
+if(!sb){$('#libNote').textContent+=' Não foi possível carregar o repertório (biblioteca indisponível).'}
+else{
+  let first=true,lastUid;
+  sb.auth.onAuthStateChange((ev,session)=>{
+    const uid=session?.user?.id;user=session?.user||null;
+    if(!first&&uid===lastUid)return;first=false;lastUid=uid;
+    if(new URLSearchParams(location.search).has('code'))history.replaceState(null,'',location.pathname+location.hash);
+    setTimeout(sync,0); // fora do callback, como pede o supabase-js
+  });
+}
 }
 </script>
 </body>
